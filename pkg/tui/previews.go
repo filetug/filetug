@@ -2,7 +2,9 @@ package tui
 
 import (
 	"bytes"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"image"
@@ -124,12 +126,29 @@ func highlightedText(name string, data []byte) (string, error) {
 // jsonText indents JSON and colours it; text that is not valid JSON is shown
 // as it is under the reason.
 func jsonText(name string, data []byte) (string, error) {
-	var out bytes.Buffer
-	if err := json.Indent(&out, data, "", "  "); err != nil {
+	options := jsonv1.DefaultOptionsV1()
+	rawStrings := jsontext.PreserveRawStrings(true)
+	multiline := jsontext.Multiline(true)
+	indent := jsontext.WithIndent("  ")
+	escapeHTML := jsontext.EscapeForHTML(false)
+	escapeJS := jsontext.EscapeForJS(false)
+	out, err := jsontext.AppendFormat(nil, data, options, rawStrings, multiline, indent, escapeHTML, escapeJS)
+	if err != nil {
+		// Use the native legacy error conversion without an active v1 parser.
+		// RawMessage avoids imposing semantic number/types on preview text.
+		var raw jsonv1.RawMessage
+		if legacyErr := jsonv2.Unmarshal(data, &raw, options); legacyErr != nil {
+			err = legacyErr
+		}
 		text, _ := highlightedText(name, data)
 		return "invalid JSON: " + err.Error() + "\n" + text, nil
 	}
-	return highlightedText(name, out.Bytes())
+	// Indent preserved trailing JSON whitespace; AppendFormat discards it.
+	trimmed := bytes.TrimRight(data, " \n\r\t")
+	suffixStart := len(trimmed)
+	suffix := data[suffixStart:]
+	out = append(out, suffix...)
+	return highlightedText(name, out)
 }
 
 // dsstoreText lists the records of a .DS_Store file.

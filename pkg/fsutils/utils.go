@@ -1,7 +1,9 @@
 package fsutils
 
 import (
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"log"
 	"os"
@@ -14,9 +16,28 @@ type Decoder interface {
 	Decode(o interface{}) error
 }
 
+// jsonDecoder retains the public Decoder interface and one-value stream behavior.
+// Stage framing separately so syntax failures do not partially mutate the target.
+type jsonDecoder struct{ decoder *jsontext.Decoder }
+
+func (d jsonDecoder) Decode(target interface{}) error {
+	var raw jsonv1.RawMessage
+	options := jsonv1.DefaultOptionsV1()
+	if err := jsonv2.UnmarshalDecode(d.decoder, &raw, options); err != nil {
+		// Match Decoder.Decode after the legacy error conversion, including EOF identity.
+		if err.Error() == "unexpected end of JSON input" {
+			return io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	return jsonv2.Unmarshal(raw, target, options)
+}
+
 func ReadJSONFile(filePath string, required bool, o interface{}) (err error) {
 	jsonDecoderFactory := func(r io.Reader) Decoder {
-		return json.NewDecoder(r)
+		options := jsonv1.DefaultOptionsV1()
+		decoder := jsontext.NewDecoder(r, options)
+		return jsonDecoder{decoder: decoder}
 	}
 	return ReadFile(filePath, required, o, jsonDecoderFactory)
 }
@@ -32,9 +53,15 @@ func WriteJSONFile(filePath string, o interface{}) (err error) {
 			_ = file.Close()
 		}
 	}()
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "\t")
-	return encoder.Encode(o)
+	options := jsonv1.DefaultOptionsV1()
+	indent := jsontext.WithIndent("\t")
+	data, err := jsonv2.Marshal(o, options, indent)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	_, err = file.Write(data)
+	return err
 }
 
 func ReadFile(filePath string, required bool, o interface{}, newDecoder func(r io.Reader) Decoder) (err error) {
