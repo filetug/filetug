@@ -2,7 +2,8 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -175,7 +176,8 @@ func readWBWorktreeMetadata(ctx context.Context, canonical string) (map[string]w
 		return metadata, "WB metadata unavailable"
 	}
 	var report wbOrphanReport
-	if err := json.Unmarshal(out, &report); err != nil {
+	options := jsonv1.DefaultOptionsV1()
+	if err := jsonv2.Unmarshal(out, &report, options); err != nil {
 		return metadata, "WB returned unsupported JSON"
 	}
 	for _, family := range report.Families {

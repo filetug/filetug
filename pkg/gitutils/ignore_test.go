@@ -16,7 +16,7 @@ import (
 )
 
 func TestGetGlobalExcludesFile_ExpandsHome(t *testing.T) {
-	t.Parallel()
+	// Serial: this fixture temporarily replaces process-wide Git/filesystem functions.
 	origExecCommand := execCommand
 	origHomeDir := osUserHomeDir
 
@@ -36,7 +36,7 @@ func TestGetGlobalExcludesFile_ExpandsHome(t *testing.T) {
 }
 
 func TestLoadGlobalIgnorePatterns_UsesExcludesFile(t *testing.T) {
-	t.Parallel()
+	// Serial: this fixture temporarily replaces process-wide Git/filesystem functions.
 	origExecCommand := execCommand
 	origReadFile := osReadFile
 
@@ -58,7 +58,7 @@ func TestLoadGlobalIgnorePatterns_UsesExcludesFile(t *testing.T) {
 }
 
 func TestLoadGlobalIgnorePatterns_DefaultsWhenGitFails(t *testing.T) {
-	t.Parallel()
+	// Serial: this fixture temporarily replaces process-wide Git/filesystem functions.
 	origExecCommand := execCommand
 
 	defer func() {

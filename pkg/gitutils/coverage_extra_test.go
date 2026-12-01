@@ -568,7 +568,7 @@ func TestIsCtxDone(t *testing.T) {
 }
 
 func TestStageDir_AddError(t *testing.T) {
-	t.Parallel()
+	// Serial: this fixture temporarily replaces package-level Git/path functions.
 	dir, _, _ := initRepoWithCommit(t)
 	targetDir := filepath.Join(dir, "stage_dir")
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
@@ -589,7 +589,7 @@ func TestStageDir_AddError(t *testing.T) {
 }
 
 func TestStageDir_GetWorktreeAndRelPathError(t *testing.T) {
-	t.Parallel()
+	// Serial: this fixture temporarily replaces package-level Git/path functions.
 	stubFilepathAbs(t, func(string) (string, error) {
 		return "", errors.New("abs boom")
 	})
