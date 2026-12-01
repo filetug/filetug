@@ -1,11 +1,13 @@
 package profiling
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime/pprof"
 	"testing"
 	"time"
 )
@@ -14,30 +16,23 @@ func TestDoMemProfiling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping test with goroutines in short mode")
 	}
-	// Note: Cannot run with t.Parallel() due to spawned goroutines that never stop
-	origOsCreate := osCreate
-	origInterval := memProfilingInterval
-	origPprofWrite := pprofWriteHeapProfile
-	defer func() {
-		osCreate = origOsCreate
-		memProfilingInterval = origInterval
-		pprofWriteHeapProfile = origPprofWrite
-		// Wait longer for any goroutines to finish reading globals
-		time.Sleep(500 * time.Millisecond)
-	}()
+	if runMemProfilingFixtureInChild(t) {
+		return
+	}
+	// The child owns these globals until process exit; endless workers cannot
+	// race with restoration or another test's overrides.
 
 	memProfilingInterval = 100 * time.Millisecond
 
 	// Test success case
-	tempFile := "mem.prof"
+	dir := t.TempDir()
+	tempFile := filepath.Join(dir, "mem.prof")
 	defer func() {
 		_ = os.Remove(tempFile)
 	}()
 
 	osCreate = os.Create
-	pprofWriteHeapProfile = func(w io.Writer) error {
-		return pprof.WriteHeapProfile(w)
-	}
+	// Use the real default heap writer in this isolated child.
 
 	writeMemProfile := DoMemProfiling(tempFile)
 	if writeMemProfile == nil {
@@ -59,23 +54,17 @@ func TestDoMemProfiling_ErrorOsCreate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping test with goroutines in short mode")
 	}
-	origOsCreate := osCreate
-	origInterval := memProfilingInterval
-	origPprofWrite := pprofWriteHeapProfile
-	defer func() {
-		osCreate = origOsCreate
-		memProfilingInterval = origInterval
-		pprofWriteHeapProfile = origPprofWrite
-		time.Sleep(500 * time.Millisecond)
-	}()
+	if runMemProfilingFixtureInChild(t) {
+		return
+	}
+	// The child owns these globals until process exit; endless workers cannot
+	// race with restoration or another test's overrides.
 
 	memProfilingInterval = 100 * time.Millisecond
 	osCreate = func(name string) (*os.File, error) {
 		return nil, errors.New("mock error")
 	}
-	pprofWriteHeapProfile = func(w io.Writer) error {
-		return pprof.WriteHeapProfile(w)
-	}
+	// Use the real default heap writer in this isolated child.
 
 	profilePath := filepath.Join(t.TempDir(), "invalid")
 	writeMemProfile := DoMemProfiling(profilePath)
@@ -87,15 +76,11 @@ func TestDoMemProfiling_ErrorPprofWriteHeapProfile(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping test with goroutines in short mode")
 	}
-	origOsCreate := osCreate
-	origInterval := memProfilingInterval
-	origPprofWrite := pprofWriteHeapProfile
-	defer func() {
-		osCreate = origOsCreate
-		memProfilingInterval = origInterval
-		pprofWriteHeapProfile = origPprofWrite
-		time.Sleep(500 * time.Millisecond)
-	}()
+	if runMemProfilingFixtureInChild(t) {
+		return
+	}
+	// The child owns these globals until process exit; endless workers cannot
+	// race with restoration or another test's overrides.
 
 	memProfilingInterval = 100 * time.Millisecond
 	tempFile := filepath.Join(t.TempDir(), "mem_err.prof")
@@ -108,4 +93,32 @@ func TestDoMemProfiling_ErrorPprofWriteHeapProfile(t *testing.T) {
 	writeMemProfile := DoMemProfiling(tempFile)
 	writeMemProfile()
 	time.Sleep(300 * time.Millisecond)
+}
+
+// DoMemProfiling intentionally has no stop API. Process isolation retains its
+// real worker assertions without changing production or leaking workers/files.
+func runMemProfilingFixtureInChild(t *testing.T) bool {
+	t.Helper()
+	name := t.Name()
+	if os.Getenv("FILETUG_PROFILE_TEST_CHILD") == name {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	args := []string{"-test.run=^" + name + "$", "-test.timeout=5s"}
+	// Preserve coverage from the real instrumented child in go test's owned dir.
+	if coverage := flag.Lookup("test.gocoverdir"); coverage != nil {
+		if dir := coverage.Value.String(); dir != "" {
+			args = append(args, "-test.gocoverdir="+dir)
+		}
+	}
+	command := exec.CommandContext(ctx, os.Args[0], args...)
+	dir := t.TempDir()
+	command.Dir = dir
+	command.Env = append(os.Environ(), "FILETUG_PROFILE_TEST_CHILD="+name, "TMPDIR="+dir)
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("isolated profiler fixture failed: %v\n%s", err, out)
+	}
+	return true
 }
